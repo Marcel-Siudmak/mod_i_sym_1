@@ -43,116 +43,61 @@ fprintf('--- WERYFIKACJA PUNKTU PRACY ---\n');
 fprintf('Nominalne:  Tw1 = %.4f C, Tw2 = %.4f C\n', Tw1N, Tw2N);
 fprintf('Statyczne:  Tw1 = %.4f C, Tw2 = %.4f C\n\n', Tw1_stat, Tw2_stat);
 
-%% 3. Równania stanu dla stałego przepływu fp: dx/dt = A*x + B*u, y = C*x + D*u
-% Stan: x = [Tw1; Tw2], Wejścia: u = [Tkz; Tzew], Wyjście: y = Tw2 (PV)
-macierz_A = @(fp) [ -(cpro*fp + Ks1 + K0)/Cv1,   K0/Cv1;
-                     K0/Cv2,                   -(K0 + Ks2)/Cv2 ];
-
-A = macierz_A(fpN);
-B = [ (cpro * fpN)/Cv1,  Ks1/Cv1;
-      0,                 Ks2/Cv2 ];
-C = [0, 1];
-D = [0, 0];
-
-%% 4. Punkty pracy i stałe czasowe
-tab_Tzew = TzewN + [0,  10,  10,  10];
-tab_Tkz  = TkzN  + [0,   0, -10, -10];
-tab_Fp   = fpN   * [1,   1,   1,  0.2];
-tab_Tw1  = Tw1_eq(tab_Tkz, tab_Tzew, tab_Fp);
-tab_Tw2  = Tw2_eq(tab_Tw1, tab_Tzew);
+%% 4. Punkty pracy
+Tzew = TzewN;
+Tkz  = TkzN;
+Fp   = fpN;
+Tw1  = Tw1_eq(Tkz, Tzew, Fp);
+Tw2  = Tw2_eq(Tw1, Tzew);
 
 etykiety = {
     '1) T_{zew}=T_{zewN}, T_{kz}=T_{kzN}, f_p=f_{pN}'
-    '2) T_{zew}=T_{zewN}+10, T_{kz}=T_{kzN}, f_p=f_{pN}'
-    '3) T_{zew}=T_{zewN}+10, T_{kz}=T_{kzN}-10, f_p=f_{pN}'
-    '4) T_{zew}=T_{zewN}+10, T_{kz}=T_{kzN}-10, f_p=0.2 f_{pN}'
 };
 
-fprintf('--- PUNKTY PRACY I STAŁE CZASOWE ---\n');
-for i = 1:numel(tab_Tzew)
-    tau = sort(-1 ./ eig(macierz_A(tab_Fp(i))));
-    fprintf('%s\n  Tw1 = %.2f C, Tw2 = %.2f C | tau1 = %.1f s, tau2 = %.1f s\n', ...
-        etykiety{i}, tab_Tw1(i), tab_Tw2(i), tau(1), tau(2));
-end
 fprintf('\n');
 
-%% 5. Symulacje odpowiedzi skokowych i zapis wykresów
-t_skok    = 200;    % [s] chwila skoku (używana w blokach Step w Simulinku)
-czas_stop = 2500;   % [s] czas symulacji (dla pkt 4 stała czasowa ~330 s)
-stylLinii = {'-', '--', ':', '-.'};
+%% 5. Parametry zidentyfikowanej transmitancji (metoda stycznej)
+t_skok    = 100;    % [s] chwila skoku
+czas_stop = 1000;   % [s] czas symulacji
 
-% Kolejne testy: [dTkz, dTzew, dfp]
-skoki = [
-    0, 0, 0;
-    5, 0, 0;
-    0, 5, 0;
-    0, 0, 0.1 * fpN
-];
-nazwy_testow = {
-    'Test równowagi (bez skoku)'
-    'Skok T_{kz} o +5 °C'
-    'Skok T_{zew} o +5 °C'
-    'Skok f_p o +10% f_{pN}'
-};
+T_A    = 116;
+T_B    = 347;
+T_0    = T_A - t_skok;
+T      = T_B - T_A;
+deltax = 15.648 - 15;
+deltau = 0.1 * fpN;
+k      = deltax / deltau;
 
-tytuly_osi = {'T_{w1}', 'T_{w2}', '\DeltaT_{w1} = T_{w1} - T_{w1}(0)', '\DeltaT_{w2} = T_{w2} - T_{w2}(0)'};
-opisy_y    = {'Temperatura [°C]', 'Temperatura [°C]', '\DeltaT [°C]', '\DeltaT [°C]'};
+%% 6. Symulacja obiektu i transmitancji na jednym schemacie
+dTkz  = 0;
+dTzew = 0;
+dfp   = 0.1 * fpN;
+
+Tkz_0  = Tkz;
+Tzew_0 = Tzew;
+fp_0   = Fp;
+Tw1_0  = Tw1;
+Tw2_0  = Tw2;
+
+nazwa_testu = 'Skok f_p o +10% f_{pN} — obiekt vs transmitancja';
+
+out     = sim('schemat', 'StopTime', num2str(czas_stop), 'MaxStep', '1');
+t       = out.simout.Time;
+Tw1_sim = out.simout.Data(:, 1);
+Tw2_sim = out.simout.Data(:, 2);
+Tw2_mod = out.simout.Data(:, 3);
 
 if ~exist('./plot', 'dir')
     mkdir('./plot');
 end
 
-for j = 1:size(skoki, 1)
-    dTkz  = skoki(j, 1);
-    dTzew = skoki(j, 2);
-    dfp   = skoki(j, 3);
+fig = figure('Name', nazwa_testu);
+plot(t, Tw2_sim, 'b', 'LineWidth', 1.5); hold on;
+plot(t, Tw2_mod, 'r--', 'LineWidth', 1.5);
+grid on;
+title(sprintf('%s (w t = %g s)', nazwa_testu, t_skok));
+xlabel('Czas [s]');
+ylabel('Temperatura T_{w2} [°C]');
+legend('Obiekt (Tw2)', 'Transmitancja (metoda stycznej)', 'Location', 'best');
 
-    fig = figure('Name', nazwy_testow{j});
-    tl  = tiledlayout(2, 2);
-    if j == 1
-        title(tl, nazwy_testow{j});
-    else
-        title(tl, sprintf('%s w t = %g s', nazwy_testow{j}, t_skok));
-    end
-
-    ax = gobjects(1, 4);
-    for k = 1:4
-        ax(k) = nexttile;
-        hold(ax(k), 'on');
-        grid(ax(k), 'on');
-        title(ax(k), tytuly_osi{k});
-        xlabel(ax(k), 'Czas [s]');
-        ylabel(ax(k), opisy_y{k});
-    end
-
-    for i = 1:numel(tab_Tzew)
-        % Zmienne przekazywane do modelu Simulink ('schemat')
-        Tkz_0  = tab_Tkz(i);
-        Tzew_0 = tab_Tzew(i);
-        fp_0   = tab_Fp(i);
-        Tw1_0  = tab_Tw1(i);
-        Tw2_0  = tab_Tw2(i);
-
-        out = sim('schemat', 'StopTime', num2str(czas_stop), 'MaxStep', '1');
-        t   = out.simout.Time;
-        Tw1 = out.simout.Data(:, 1);
-        Tw2 = out.simout.Data(:, 2);
-
-        sygnaly = {Tw1, Tw2, Tw1 - Tw1(1), Tw2 - Tw2(1)};
-        for k = 1:4
-            plot(ax(k), t, sygnaly{k}, 'LineWidth', 1.5, 'LineStyle', stylLinii{i});
-        end
-
-        % Porównanie wartości ustalonej z symulacji z rozwiązaniem statycznym
-        Tw1_k = Tw1_eq(Tkz_0 + dTkz, Tzew_0 + dTzew, fp_0 + dfp);
-        Tw2_k = Tw2_eq(Tw1_k, Tzew_0 + dTzew);
-        fprintf('%s | pkt %d: sym [%.3f, %.3f] | obl [%.3f, %.3f] | dT [%.3f, %.3f]\n', ...
-            nazwy_testow{j}, i, Tw1(end), Tw2(end), Tw1_k, Tw2_k, ...
-            Tw1(end) - Tw1(1), Tw2(end) - Tw2(1));
-    end
-
-    lgd = legend(ax(1), etykiety, 'NumColumns', 2);
-    lgd.Layout.Tile = 'south';
-
-    exportgraphics(fig, sprintf('./plot/wykres_%d.png', j), 'Resolution', 300);
-end
+exportgraphics(fig, './plot/wykres_Tw2_porownanie.png', 'Resolution', 300);
